@@ -22,6 +22,7 @@ import { NextFunction, Request, Response } from 'express';
 import {
 	extractAccessTokenFromHeader,
 	extractServiceCredentialsFromHeader,
+	hasServiceAuthHeaders,
 	type PCGLRequestAuth,
 	type PCGLRequestWithUser,
 	type PCGLUserAuthorizationResult,
@@ -44,12 +45,17 @@ declare module 'express-serve-static-core' {
 /**
  * Middleware to handle authentication, storing the result in `req.auth` and the user in `req.user`.
  *
- * - Service requests: when `allowServices` is `true` and the request has the service ID and service token headers,
- *   the token is verified with AuthZ and the result is added to `req.auth.service`. Verified services skip the
- *   user checks, including `requireAdmin`. A service token that fails verification is rejected; the request is not
- *   checked as a user request.
- * - User requests: the access token is required, and the user information returned from AuthZ is added to
- *   `req.user` and `req.auth.user`. When `requireAdmin` is `true`, only admin users are allowed.
+ * A request authenticates with exactly one mechanism, chosen by the headers it includes:
+ * - Service requests: requests with the service ID and service token headers. The token is verified with AuthZ and
+ *   the result is added to `req.auth.service`. Verified services skip the user checks, including `requireAdmin`.
+ * - User requests: requests without service headers. The access token is required, and the user information returned
+ *   from AuthZ is added to `req.user` and `req.auth.user`. When `requireAdmin` is `true`, only admin users are allowed.
+ *
+ * Failure cases:
+ * - 400 Bad Request when the request includes both an `Authorization` header and service headers.
+ * - 400 Bad Request when the request includes service headers and `allowServices` is `false`.
+ * - 403 Forbidden when only one of the two service headers is present, or the service token fails verification.
+ * - 403 Forbidden when a user request has no access token, or `requireAdmin` is `true` and the user is not an admin.
  *
  * Any additional checks for user or service permissions must be done on the controller level from `req.auth`
  * or `req.user`. When auth is disabled, the middleware does nothing.
@@ -66,21 +72,39 @@ export const authMiddleware = ({
 				return next();
 			}
 
-			if (allowServices) {
+			// Presence of the Authorization header is checked directly, not through extractAccessTokenFromHeader,
+			// so that a non-Bearer Authorization value still counts as user credentials
+			const hasUserAuthHeader = req.get('authorization') !== undefined;
+			const isServiceRequest = hasServiceAuthHeaders(req);
+
+			if (isServiceRequest && hasUserAuthHeader) {
+				throw new lyricProvider.utils.errors.BadRequest(
+					'Requests must use either a user access token or service credentials, not both.',
+				);
+			}
+
+			if (isServiceRequest && !allowServices) {
+				throw new lyricProvider.utils.errors.BadRequest('Service credentials are not accepted on this endpoint.');
+			}
+
+			if (isServiceRequest) {
 				const serviceCredentials = extractServiceCredentialsFromHeader(req);
-				if (serviceCredentials) {
-					const { serviceId, serviceToken } = serviceCredentials;
-					const verified = await verifyServiceToken(serviceId, serviceToken);
-					req.auth = { service: { serviceId, verified } };
-
-					if (!verified) {
-						throw new lyricProvider.utils.errors.Forbidden(
-							'Unauthorized: Service token is not valid for the requesting service',
-						);
-					}
-
-					return next();
+				if (!serviceCredentials) {
+					// Unreachable while hasServiceAuthHeaders is true, but narrows the type for the code below
+					throw new lyricProvider.utils.errors.Forbidden('Unauthorized: No service credentials were provided.');
 				}
+
+				const { serviceId, serviceToken } = serviceCredentials;
+				const verified = await verifyServiceToken(serviceId, serviceToken);
+				req.auth = { service: { serviceId, verified } };
+
+				if (!verified) {
+					throw new lyricProvider.utils.errors.Forbidden(
+						'Unauthorized: The service token is not valid for the requesting service.',
+					);
+				}
+
+				return next();
 			}
 
 			const token = extractAccessTokenFromHeader(req);

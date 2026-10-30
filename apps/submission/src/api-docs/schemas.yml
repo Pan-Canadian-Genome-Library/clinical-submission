@@ -846,12 +846,12 @@ components:
       type: apiKey
       in: header
       name: X-Service-ID
-      description: AuthZ service ID of the requesting service. Used together with `X-Service-Token` for service-to-service requests.
+      description: AuthZ service ID of the requesting service. Used together with `X-Service-Token` for service-to-service requests. Cannot be combined with a bearer token, and is rejected on endpoints that do not accept service requests.
     serviceToken:
       type: apiKey
       in: header
       name: X-Service-Token
-      description: Service token issued by AuthZ to the requesting service. Used together with `X-Service-ID` for service-to-service requests.
+      description: Service token issued by AuthZ to the requesting service. Used together with `X-Service-ID` for service-to-service requests. Cannot be combined with a bearer token, and is rejected on endpoints that do not accept service requests.
 
 security:
   - bearerAuth: []

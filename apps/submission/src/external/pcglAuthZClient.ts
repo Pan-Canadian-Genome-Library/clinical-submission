@@ -63,7 +63,7 @@ const refreshAuthZServiceToken = async (): Promise<void> => {
 	// Actual request to AuthZ for the Service Token
 	const requestServiceToken = async (): Promise<void> => {
 		const { AUTHZ_ENDPOINT } = authConfig;
-		const errorMessage = 'System Error: Something went wrong connecting to authorization service.';
+		const errorMessage = 'System Error: Something went wrong connecting to the authorization service.';
 
 		const url = urlJoin(AUTHZ_ENDPOINT, `/service/${authConfig.service.id}/verify`);
 
@@ -106,7 +106,7 @@ const refreshAuthZServiceToken = async (): Promise<void> => {
 				`[AUTHZ]: AuthZ rejected the service token request: ${errorResponse.data.error}. Check that AUTHZ_SERVICE_UUID matches the UUID registered for AUTHZ_SERVICE_ID "${authConfig.service.id}".`,
 			);
 		} else {
-			logger.error(`[AUTHZ]: Malformed service token response.`);
+			logger.error(`[AUTHZ]: The service token response has an unexpected format.`);
 		}
 		throw new lyricProvider.utils.errors.InternalServerError(errorMessage);
 	};
@@ -274,7 +274,7 @@ export const getUserInformation = async (accessToken: string): Promise<PCGLAuthZ
  */
 export const verifyServiceToken = async (serviceId: string, serviceToken: string): Promise<boolean> => {
 	const { AUTHZ_ENDPOINT } = authConfig;
-	const errorMessage = 'System Error: Something went wrong connecting to authorization service.';
+	const errorMessage = 'System Error: Something went wrong connecting to the authorization service.';
 
 	const url = urlJoin(AUTHZ_ENDPOINT, `/service/${encodeURIComponent(serviceId)}/verify`);
 
@@ -307,7 +307,7 @@ export const verifyServiceToken = async (serviceId: string, serviceToken: string
 	const responseBody: unknown = await response.json().catch(() => undefined);
 	const verificationResponse = ServiceTokenVerificationResponse.safeParse(responseBody);
 	if (!verificationResponse.success) {
-		logger.error(`[AUTHZ]: Malformed service token verification response.`);
+		logger.error(`[AUTHZ]: The service token verification response has an unexpected format.`);
 		throw new lyricProvider.utils.errors.InternalServerError(errorMessage);
 	}
 

@@ -37,6 +37,14 @@ export type ServiceCredentials = {
 };
 
 /**
+ * Checks whether a request includes either of the service ID or service token headers.
+ * Returns true even when only one of the two headers is present.
+ */
+export const hasServiceAuthHeaders = (req: Request): boolean => {
+	return Boolean(req.get(ServiceAuthHeaders.SERVICE_ID) || req.get(ServiceAuthHeaders.SERVICE_TOKEN));
+};
+
+/**
  * Reads the service ID and service token headers from a request.
  *
  * Returns undefined when neither header is present, meaning the request was not made by a service.
@@ -53,7 +61,7 @@ export const extractServiceCredentialsFromHeader = (req: Request): ServiceCreden
 
 	if (!serviceId || !serviceToken) {
 		throw new lyricProvider.utils.errors.Forbidden(
-			`Unauthorized: Service requests require both the ${ServiceAuthHeaders.SERVICE_ID} and ${ServiceAuthHeaders.SERVICE_TOKEN} headers`,
+			`Unauthorized: Service requests require both the ${ServiceAuthHeaders.SERVICE_ID} and ${ServiceAuthHeaders.SERVICE_TOKEN} headers.`,
 		);
 	}
 
