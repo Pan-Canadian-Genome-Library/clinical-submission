@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025 The Ontario Institute for Cancer Research. All rights reserved
+ * Copyright (c) 2026 The Ontario Institute for Cancer Research. All rights reserved
  *
  * This program and the accompanying materials are made available under the terms of
  * the GNU Affero General Public License v3.0. You should have received a copy of the
@@ -17,9 +17,8 @@
  * ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-import { useDictionaryTableState } from '@overture-stack/lectern-ui';
+import { useDictionaryTableState, useThemeContext } from '@overture-stack/lectern-ui';
 import { useState } from 'react';
-import { pcglColours } from '@/providers/ThemeProvider';
 
 /**
  * Downloads the submission templates (zip of TSVs) for the dictionary version currently displayed.
@@ -30,6 +29,8 @@ import { pcglColours } from '@/providers/ThemeProvider';
  */
 const TemplatesDownloadButton = () => {
 	const { selectedDictionary } = useDictionaryTableState();
+	const { icons } = useThemeContext();
+	const { FileDownload } = icons;
 	const [isDownloading, setIsDownloading] = useState(false);
 	const [failed, setFailed] = useState(false);
 
@@ -70,16 +71,9 @@ const TemplatesDownloadButton = () => {
 				type="button"
 				onClick={download}
 				disabled={isDownloading}
-				style={{
-					padding: '8px 16px',
-					border: `1px solid ${pcglColours.primary}`,
-					borderRadius: 4,
-					background: pcglColours.white,
-					color: pcglColours.primary,
-					font: 'inherit',
-					cursor: isDownloading ? 'progress' : 'pointer',
-				}}
+				className="toolbar-button"
 			>
+				<FileDownload width={16} height={16} />
 				{isDownloading ? 'Downloading…' : 'Submission Templates'}
 			</button>
 		</div>
