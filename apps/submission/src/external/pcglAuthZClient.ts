@@ -160,11 +160,11 @@ const fetchAuthZResource = async (resource: string, token: string, options?: Req
 
 	// Make the actual desired request
 	const firstResponse = await _fetchFromAuthZ();
-	// CASE-1: Bad bearer token
+	// CASE-1: Bad bearer token, the user is not authenticated
 	if (!firstResponse.ok && firstResponse.status === 401) {
 		logger.error(`[AUTHZ]: Bearer token is invalid`);
 
-		throw new Error('Something went wrong while verifying PCGL user account information, please try again later.');
+		throw new lyricProvider.utils.errors.Unauthorized('The access token is invalid or expired.');
 	}
 	// CASE-2: Bad serviceToken
 	// Trigger refresh service token and recall with the new token
@@ -183,6 +183,7 @@ const fetchAuthZResource = async (resource: string, token: string, options?: Req
  *	Fetches user data from authz. This user information is then return as a user object PCGLUserAuthorizationResult
  * @param token Access token from Authz
  * @returns the user mapped from the AuthZ `/user/me` response
+ * @throws Unauthorized when AuthZ rejects the access token.
  */
 export const fetchUserData = async (token: string): Promise<PCGLUserAuthorizationResult> => {
 	const response = await fetchAuthZResource(`/user/me`, token);
@@ -197,6 +198,7 @@ export const fetchUserData = async (token: string): Promise<PCGLUserAuthorizatio
 
 		switch (response.status) {
 			case 401:
+				throw new lyricProvider.utils.errors.Unauthorized('The access token is invalid or expired.');
 			case 403:
 				throw new lyricProvider.utils.errors.Forbidden(responseMessage);
 			case 404:

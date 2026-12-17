@@ -617,6 +617,14 @@ describe('data endpoints', () => {
 			}
 			assert.equal(lyric.getSubmittedDataByCategory.mock.callCount(), 0);
 		});
+
+		it('are unauthenticated when AuthZ rejects their access token, without querying', async () => {
+			const { status } = await server.request('GET', '/data/category/1', {
+				headers: { Authorization: 'Bearer not-a-known-token' },
+			});
+			assert.equal(status, 401);
+			assert.equal(lyric.getSubmittedDataByCategory.mock.callCount(), 0);
+		});
 	});
 
 	describe('PCGL system IDs', () => {

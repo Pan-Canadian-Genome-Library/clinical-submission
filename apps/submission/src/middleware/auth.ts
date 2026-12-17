@@ -58,7 +58,7 @@ declare module 'express-serve-static-core' {
  *   access token.
  * - 400 Bad Request when the request includes service headers and `allowServices` is `false`.
  * - 401 Unauthorized when only one of the two service headers is present, or the service token fails verification.
- * - 401 Unauthorized when a user request has no access token.
+ * - 401 Unauthorized when a user request has no access token, or AuthZ rejects the access token.
  * - 403 Forbidden when `requireAdmin` is `true` and the user is not an admin.
  *
  * Any additional checks for user or service permissions must be done on the controller level from `req.auth`
@@ -208,6 +208,13 @@ export const lyricAuthMiddleware = async (req: Request): Promise<PCGLUserAuthori
 		return result;
 	} catch (error) {
 		logger.error(error);
+		// AuthZ rejecting the access token means the user is not authenticated
+		if (error instanceof lyricProvider.utils.errors.Unauthorized) {
+			return {
+				errorCode: 401,
+				errorMessage: error.message,
+			};
+		}
 		return {
 			errorCode: 403,
 			errorMessage: 'Forbidden: Invalid token',
