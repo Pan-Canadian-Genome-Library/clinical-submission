@@ -21,6 +21,7 @@ import { NextFunction, Request, Response } from 'express';
 
 import {
 	extractAccessTokenFromHeader,
+	extractAccessTokenFromSession,
 	extractServiceCredentialsFromHeader,
 	hasServiceAuthHeaders,
 	type PCGLRequestAuth,
@@ -35,8 +36,8 @@ import { fetchUserData, verifyServiceToken } from '@/external/pcglAuthZClient.js
 declare module 'express-serve-static-core' {
 	interface Request {
 		/**
-		 * Outcome of `authMiddleware` for this request. Undefined when `authMiddleware` did not run on the route,
-		 * or auth is disabled.
+		 * Outcome of `authMiddleware` or `sessionAuthMiddleware` for this request. Undefined when neither ran on the
+		 * route, or auth is disabled.
 		 */
 		auth?: PCGLRequestAuth;
 	}
@@ -45,14 +46,16 @@ declare module 'express-serve-static-core' {
 /**
  * Middleware to handle authentication, storing the result in `req.auth` and the user in `req.user`.
  *
- * A request authenticates with exactly one mechanism, chosen by the headers it includes:
+ * A request authenticates with exactly one mechanism, chosen by the credentials it includes:
  * - Service requests: requests with the service ID and service token headers. The token is verified with AuthZ and
  *   the result is added to `req.auth.service`. Verified services skip the user checks, including `requireAdmin`.
- * - User requests: requests without service headers. The access token is required, and the user information returned
- *   from AuthZ is added to `req.user` and `req.auth.user`. When `requireAdmin` is `true`, only admin users are allowed.
+ * - User requests: requests without service headers. An access token is required, read from the browser session or,
+ *   when the session has none, the `Authorization` bearer token. The user information returned from AuthZ is added
+ *   to `req.user` and `req.auth.user`. When `requireAdmin` is `true`, only admin users are allowed.
  *
  * Failure cases:
- * - 400 Bad Request when the request includes both an `Authorization` header and service headers.
+ * - 400 Bad Request when the request includes service headers along with an `Authorization` header or a session
+ *   access token.
  * - 400 Bad Request when the request includes service headers and `allowServices` is `false`.
  * - 403 Forbidden when only one of the two service headers is present, or the service token fails verification.
  * - 403 Forbidden when a user request has no access token, or `requireAdmin` is `true` and the user is not an admin.
@@ -74,10 +77,11 @@ export const authMiddleware = ({
 
 			// Presence of the Authorization header is checked directly, not through extractAccessTokenFromHeader,
 			// so that a non-Bearer Authorization value still counts as user credentials
-			const hasUserAuthHeader = req.get('authorization') !== undefined;
+			const hasUserCredentials =
+				req.get('authorization') !== undefined || extractAccessTokenFromSession(req) !== undefined;
 			const isServiceRequest = hasServiceAuthHeaders(req);
 
-			if (isServiceRequest && hasUserAuthHeader) {
+			if (isServiceRequest && hasUserCredentials) {
 				throw new lyricProvider.utils.errors.BadRequest(
 					'Requests must use either a user access token or service credentials, not both.',
 				);
@@ -107,8 +111,49 @@ export const authMiddleware = ({
 				return next();
 			}
 
-			const token = extractAccessTokenFromHeader(req);
+			// can use session tokens or authorization header bearer tokens
+			const token = extractAccessTokenFromSession(req) || extractAccessTokenFromHeader(req);
+			if (!token) {
+				throw new lyricProvider.utils.errors.Forbidden('Unauthorized: No access token provided');
+			}
 
+			const result = await fetchUserData(token);
+			req.user = result.user;
+			req.auth = { user: result.user };
+
+			if (requireAdmin && !result.user?.isAdmin) {
+				throw new lyricProvider.utils.errors.Forbidden('You must be an admin user to use this endpoint.');
+			}
+
+			return next();
+		} catch (error) {
+			logger.error(error);
+			next(error);
+			return;
+		}
+	};
+};
+
+/**
+ * Middleware to handle authentication from Submission UI that returns PCGLUserSessionResult to req.user.
+ * The middleware validates whether a token exists, in the browser session;
+ * if valid, the user information returned from the authz service is added to `req.user`.
+ * Optionally, when `requireAdmin` is `true`, the middleware restricts access to admin users only.
+ * Any additional checks for user permissions must be done on the controller level from the passed `req.user` object
+ *
+ * @param requireAdmin Boolean for if the user must be an admin or not
+ */
+export const sessionAuthMiddleware = ({ requireAdmin = false }: { requireAdmin?: boolean } = {}) => {
+	const { enabled } = authConfig;
+	return async (req: PCGLRequestWithUser, _: Response, next: NextFunction) => {
+		try {
+			// If auth is disabled, then skip fetching user information
+			if (!enabled) {
+				return next();
+			}
+
+			// only uses session tokens, not authorization header bearer tokens
+			const token = extractAccessTokenFromSession(req);
 			if (!token) {
 				throw new lyricProvider.utils.errors.Forbidden('Unauthorized: No access token provided');
 			}

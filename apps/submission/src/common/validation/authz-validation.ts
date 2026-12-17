@@ -17,74 +17,86 @@
  * ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-import { z } from 'zod';
+import { z as zod } from 'zod';
 
-/**
- * AuthZ `GET /user/{pcgl_id}` response, as returned for `/user/me`: the user's details,
- * the studies they can read and edit, their DAC authorizations, and their COManage groups.
- */
-export const authZUserInfo = z.object({
-	userinfo: z.object({
-		emails: z.array(
-			z.object({
-				address: z.string(),
-				/**
-				 * COManage email type, e.g. `official` or `personal`.
-				 */
-				type: z.string().optional(),
-			}),
+export const authZUserInfo = zod.object({
+	userinfo: zod.object({
+		emails: zod.array(
+			zod
+				.object({
+					type: zod.string(),
+					address: zod.string(),
+				})
+				.optional(),
 		),
-		pcgl_id: z.string(),
-		site_admin: z.boolean().default(false),
-		data_admin: z.boolean().default(false),
+		pcgl_id: zod.string(),
+		data_admin: zod.boolean().default(false),
 	}),
-	study_authorizations: z.object({
-		editable_studies: z.array(z.string()).optional(),
-		readable_studies: z.array(z.string()).optional(),
+	study_authorizations: zod.object({
+		editable_studies: zod.array(zod.string()).optional(),
+		readable_studies: zod.array(zod.string()).optional(),
 	}),
-	dac_authorizations: z.array(
-		z
-			.object({
-				study_id: z.string(),
-				start_date: z.string(),
-				end_date: z.string(),
-			})
-			.optional(),
-	),
-	groups: z
+	dac_authorizations: zod
 		.array(
-			z.object({
-				description: z.string(),
-				// COManage group IDs are integers, but numeric strings are accepted too.
-				id: z.coerce.number().int(),
-				name: z.string(),
+			zod.object({
+				study_id: zod.string(),
+				start_date: zod.string(),
+				end_date: zod.string(),
 			}),
 		)
-		.optional(),
+		.optional()
+		.default([]),
+	groups: zod
+		.array(
+			zod.object({
+				description: zod.string().optional(),
+				id: zod.number().int().optional(),
+				name: zod.string(),
+			}),
+		)
+		.optional()
+		.default([]),
 });
-export type PCGLAuthZUserInfoResponse = z.infer<typeof authZUserInfo>;
-export type Groups = Pick<PCGLAuthZUserInfoResponse, 'groups'>;
+
+export type UserDataResponseSchemaType = zod.infer<typeof authZUserInfo>;
+export type Groups = Pick<UserDataResponseSchemaType, 'groups'>;
+
+export type PCGLAuthZUserInfoResponse = zod.infer<typeof authZUserInfo>;
+
+export const authZStudyAuthorizationResponse = zod.object({
+	dac_id: zod.string().optional().nullable(),
+	data_submitters: zod.array(zod.string()),
+	creation_date: zod.string(),
+	study_id: zod.string(),
+	team_members: zod.array(zod.string()),
+});
+export type PCGLAuthZStudyAuthorizationResponse = zod.infer<typeof authZStudyAuthorizationResponse>;
+
+export const authzStudyAuthorizationRequest = authZStudyAuthorizationResponse.extend({
+	creation_date: authZStudyAuthorizationResponse.shape.creation_date.optional(),
+});
+export type PCGLAuthZStudyAuthorizationRequest = zod.infer<typeof authzStudyAuthorizationRequest>;
 
 /**
  * AuthZ `POST /service/{service_id}/verify` response containing a new service token.
  */
-export const ServiceTokenResponse = z.object({
-	token: z.string(),
+export const ServiceTokenResponse = zod.object({
+	token: zod.string(),
 });
-export type ServiceTokenResponse = z.infer<typeof ServiceTokenResponse>;
+export type ServiceTokenResponse = zod.infer<typeof ServiceTokenResponse>;
 
 /**
  * AuthZ response to verifying a service token. `result` is true when the token belongs to the service.
  */
-export const ServiceTokenVerificationResponse = z.object({
-	result: z.boolean(),
+export const ServiceTokenVerificationResponse = zod.object({
+	result: zod.boolean(),
 });
-export type ServiceTokenVerificationResponse = z.infer<typeof ServiceTokenVerificationResponse>;
+export type ServiceTokenVerificationResponse = zod.infer<typeof ServiceTokenVerificationResponse>;
 
 /**
  * Error body returned by AuthZ, e.g. `{ "error": "Service UUID does not match service name" }`.
  */
-export const AuthZErrorResponse = z.object({
-	error: z.string(),
+export const AuthZErrorResponse = zod.object({
+	error: zod.string(),
 });
-export type AuthZErrorResponse = z.infer<typeof AuthZErrorResponse>;
+export type AuthZErrorResponse = zod.infer<typeof AuthZErrorResponse>;

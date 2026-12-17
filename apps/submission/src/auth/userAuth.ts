@@ -65,3 +65,14 @@ export const extractAccessTokenFromHeader = (req: Request): string | undefined =
 
 	return authHeader.replace('Bearer ', '').trim();
 };
+
+/**
+ *	Function that takes in request object, checks if there's a session with an access token, and returns the token.
+ *  Only works with requests from Submission UI, i.e. requests with a session.
+ *
+ * @param req Request object
+ * @returns Access token or undefined depending if the request includes a session.account.accesstoken
+ */
+export const extractAccessTokenFromSession = (req: Request): string | undefined => {
+	return req.session?.account?.accessToken;
+};
