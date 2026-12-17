@@ -70,7 +70,8 @@ const authZUserResponse = (name: string, user: TestUser) => ({
 		editable_studies: user.editableStudies ?? [],
 		readable_studies: user.readableStudies ?? [],
 	},
-	dac_authorizations: [],
+	// Not read by this API, so an entry without the start and end dates is accepted
+	dac_authorizations: [{ study_id: 'STUDY-A', role: 'team_member' }],
 	groups: [],
 });
 

@@ -142,18 +142,6 @@ const authToken = validateRequest({}, async (request, response) => {
 				editableStudies: pcglAuthzResponse.study_authorizations.editable_studies,
 				readableStudies: pcglAuthzResponse.study_authorizations.readable_studies,
 			},
-			dacAuthorizations: pcglAuthzResponse.dac_authorizations
-				? pcglAuthzResponse.dac_authorizations.map((dacAuth) => {
-						if (!dacAuth) {
-							return undefined;
-						}
-						return {
-							studyId: dacAuth.study_id,
-							startDate: dacAuth.start_date,
-							endDate: dacAuth.end_date,
-						};
-					})
-				: [],
 			groups: pcglAuthzResponse.groups,
 			idpName: oidcDataResponse.idp_name,
 		};
@@ -198,7 +186,6 @@ const getUser = validateRequest({}, async (request, response) => {
 					givenName: userSession.givenName,
 					familyName: userSession.familyName,
 					emails: userSession.emails,
-					dacAuthorizations: userSession.dacAuthorizations,
 					dataAdmin: userSession.dataAdmin,
 					groups: userSession.groups,
 					idpName: userSession.idpName,
