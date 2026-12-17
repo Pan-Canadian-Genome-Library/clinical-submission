@@ -57,8 +57,9 @@ declare module 'express-serve-static-core' {
  * - 400 Bad Request when the request includes service headers along with an `Authorization` header or a session
  *   access token.
  * - 400 Bad Request when the request includes service headers and `allowServices` is `false`.
- * - 403 Forbidden when only one of the two service headers is present, or the service token fails verification.
- * - 403 Forbidden when a user request has no access token, or `requireAdmin` is `true` and the user is not an admin.
+ * - 401 Unauthorized when only one of the two service headers is present, or the service token fails verification.
+ * - 401 Unauthorized when a user request has no access token.
+ * - 403 Forbidden when `requireAdmin` is `true` and the user is not an admin.
  *
  * Any additional checks for user or service permissions must be done on the controller level from `req.auth`
  * or `req.user`. When auth is disabled, the middleware does nothing.
@@ -95,7 +96,7 @@ export const authMiddleware = ({
 				const serviceCredentials = extractServiceCredentialsFromHeader(req);
 				if (!serviceCredentials) {
 					// Unreachable while hasServiceAuthHeaders is true, but narrows the type for the code below
-					throw new lyricProvider.utils.errors.Forbidden('Unauthorized: No service credentials were provided.');
+					throw new lyricProvider.utils.errors.Unauthorized('No service credentials were provided.');
 				}
 
 				const { serviceId, serviceToken } = serviceCredentials;
@@ -103,8 +104,8 @@ export const authMiddleware = ({
 				req.auth = { service: { serviceId, verified } };
 
 				if (!verified) {
-					throw new lyricProvider.utils.errors.Forbidden(
-						'Unauthorized: The service token is not valid for the requesting service.',
+					throw new lyricProvider.utils.errors.Unauthorized(
+						'The service token is not valid for the requesting service.',
 					);
 				}
 
@@ -114,7 +115,7 @@ export const authMiddleware = ({
 			// can use session tokens or authorization header bearer tokens
 			const token = extractAccessTokenFromSession(req) || extractAccessTokenFromHeader(req);
 			if (!token) {
-				throw new lyricProvider.utils.errors.Forbidden('Unauthorized: No access token provided');
+				throw new lyricProvider.utils.errors.Unauthorized('No access token provided');
 			}
 
 			const result = await fetchUserData(token);
@@ -155,7 +156,7 @@ export const sessionAuthMiddleware = ({ requireAdmin = false }: { requireAdmin?:
 			// only uses session tokens, not authorization header bearer tokens
 			const token = extractAccessTokenFromSession(req);
 			if (!token) {
-				throw new lyricProvider.utils.errors.Forbidden('Unauthorized: No access token provided');
+				throw new lyricProvider.utils.errors.Unauthorized('No access token provided');
 			}
 
 			const result = await fetchUserData(token);

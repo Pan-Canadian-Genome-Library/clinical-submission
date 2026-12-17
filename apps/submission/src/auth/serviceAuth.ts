@@ -49,7 +49,7 @@ export const hasServiceAuthHeaders = (req: Request): boolean => {
  *
  * Returns undefined when neither header is present, meaning the request was not made by a service.
  *
- * @throws Forbidden when only one of the two headers is present.
+ * @throws Unauthorized when only one of the two headers is present.
  */
 export const extractServiceCredentialsFromHeader = (req: Request): ServiceCredentials | undefined => {
 	const serviceId = req.get(ServiceAuthHeaders.SERVICE_ID);
@@ -60,8 +60,8 @@ export const extractServiceCredentialsFromHeader = (req: Request): ServiceCreden
 	}
 
 	if (!serviceId || !serviceToken) {
-		throw new lyricProvider.utils.errors.Forbidden(
-			`Unauthorized: Service requests require both the ${ServiceAuthHeaders.SERVICE_ID} and ${ServiceAuthHeaders.SERVICE_TOKEN} headers.`,
+		throw new lyricProvider.utils.errors.Unauthorized(
+			`Service requests require both the ${ServiceAuthHeaders.SERVICE_ID} and ${ServiceAuthHeaders.SERVICE_TOKEN} headers.`,
 		);
 	}
 

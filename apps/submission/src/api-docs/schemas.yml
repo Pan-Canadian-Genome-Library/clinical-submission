@@ -55,7 +55,7 @@ components:
             $ref: '#/components/responses/Error'
 
     UnauthorizedError:
-      description: Access token is missing or invalid
+      description: The access token, or the service credentials, are missing or invalid.
       content:
         application/json:
           schema:

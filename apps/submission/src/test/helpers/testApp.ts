@@ -58,6 +58,13 @@ export const TEST_USERS = {
 
 export type TestUserName = keyof typeof TEST_USERS;
 
+/**
+ * Services the fake AuthZ service knows about, with the service token AuthZ issued to each one.
+ */
+export const TEST_SERVICES = {
+	indexer: { serviceId: 'test-indexer', serviceToken: 'indexer-service-token' },
+};
+
 export const isTestUserName = (name: string): name is TestUserName => name in TEST_USERS;
 
 const authZUserResponse = (name: string, user: TestUser) => ({
@@ -88,8 +95,20 @@ export const stubAuthZ = () => {
 			return originalFetch(input, init);
 		}
 
-		if (url.endsWith('/verify')) {
+		// This API fetching its own service token
+		if (url.endsWith('/verify') && init?.method === 'POST') {
 			return Response.json({ token: 'test-service-token' });
+		}
+
+		// Verifying the token of a service calling this API. AuthZ answers 403 for a service ID it does not know.
+		if (url.endsWith('/verify')) {
+			const serviceId = decodeURIComponent(new URL(url).pathname.split('/').at(-2) ?? '');
+			const service = Object.values(TEST_SERVICES).find((candidate) => candidate.serviceId === serviceId);
+			if (!service) {
+				return Response.json({ error: 'Service not found' }, { status: 403 });
+			}
+			const serviceToken = new Headers(init?.headers).get('X-Service-Token');
+			return Response.json({ result: serviceToken === service.serviceToken });
 		}
 
 		const bearer = new Headers(init?.headers).get('Authorization')?.replace('Bearer ', '');
@@ -186,7 +205,7 @@ export type TestServer = {
 	request: (
 		method: string,
 		path: string,
-		options?: { as?: TestUserName; body?: unknown },
+		options?: { as?: TestUserName; body?: unknown; headers?: Record<string, string> },
 	) => Promise<{ status: number; body: unknown }>;
 };
 
@@ -221,7 +240,7 @@ export const startTestServer = async (mountRoutes: (app: Express) => void): Prom
 			await stopLyricWorkers();
 		},
 		request: async (method, path, options = {}) => {
-			const headers: Record<string, string> = {};
+			const headers: Record<string, string> = { ...options.headers };
 			if (options.as) {
 				headers.Authorization = `Bearer ${TEST_USERS[options.as].token}`;
 			}

@@ -131,7 +131,7 @@ export const createNewStudy = validateRequest(createStudy, async (req, res, next
 		const { getDacById } = dacService(db);
 
 		if (!accessToken) {
-			throw new lyricProvider.utils.errors.Forbidden('Unauthorized: No access token provided');
+			throw new lyricProvider.utils.errors.Unauthorized('No access token provided');
 		}
 
 		const studyTransaction = await db.transaction(async (transaction) => {
@@ -271,7 +271,7 @@ export const addDacIdToStudy = validateRequest(dacToStudy, async (req, res, next
 		const dacRepo = dacService(db);
 
 		if (!accessToken) {
-			throw new lyricProvider.utils.errors.Forbidden('Unauthorized: No access token provided');
+			throw new lyricProvider.utils.errors.Unauthorized('No access token provided');
 		}
 
 		const studyFound = await studyRepo.getStudyById(studyId);
