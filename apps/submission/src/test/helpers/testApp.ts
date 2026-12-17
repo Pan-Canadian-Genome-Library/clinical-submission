@@ -70,7 +70,6 @@ const authZUserResponse = (name: string, user: TestUser) => ({
 		editable_studies: user.editableStudies ?? [],
 		readable_studies: user.readableStudies ?? [],
 	},
-	dac_authorizations: [],
 	groups: [],
 });
 

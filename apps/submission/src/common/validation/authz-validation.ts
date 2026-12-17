@@ -36,16 +36,6 @@ export const authZUserInfo = zod.object({
 		editable_studies: zod.array(zod.string()).optional(),
 		readable_studies: zod.array(zod.string()).optional(),
 	}),
-	dac_authorizations: zod
-		.array(
-			zod.object({
-				study_id: zod.string(),
-				start_date: zod.string(),
-				end_date: zod.string(),
-			}),
-		)
-		.optional()
-		.default([]),
 	groups: zod
 		.array(
 			zod.object({
