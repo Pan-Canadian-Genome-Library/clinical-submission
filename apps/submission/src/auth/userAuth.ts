@@ -23,10 +23,17 @@ import { ActionIDs, type ActionIDsValues, type PCGLUserAuthorization } from '@/a
 import { authConfig } from '@/config/authConfig.js';
 
 /**
- * Checks if the user has allowed access to the given study based on their PCGL user session.
- * @param study Study user is trying to get access to
- * @param userStudies An array of user studies
- * @returns True or false depending if the user has access to the study
+ * Checks whether a user is allowed to perform an action on a study.
+ *
+ * Returns true when:
+ * - auth is disabled
+ * - the user is an admin
+ * - the action is `READ` and the study is one of the user's readable studies
+ * - the action is `WRITE` and the study is one of the user's editable studies
+ *
+ * Returns false when no user is given and auth is enabled.
+ *
+ * @param study ID of the study being accessed
  */
 export const hasAllowedAccess = (study: string, action: ActionIDsValues, user?: PCGLUserAuthorization): boolean => {
 	const { enabled } = authConfig;
