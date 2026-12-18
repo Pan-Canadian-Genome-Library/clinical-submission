@@ -44,6 +44,25 @@ declare module 'express-serve-static-core' {
 }
 
 /**
+ * Logs an error thrown while authenticating a request, at a level matching its cause:
+ * - warn for rejected credentials or permissions
+ * - info for other client errors, such as malformed requests or users not registered in AuthZ
+ * - error for everything else, such as AuthZ being unreachable or responding with malformed data
+ */
+const logAuthError = (error: unknown): void => {
+	const { errors } = lyricProvider.utils;
+	if (error instanceof errors.Unauthorized || error instanceof errors.Forbidden) {
+		logger.warn(error);
+		return;
+	}
+	if (error instanceof errors.BadRequest || error instanceof errors.NotFound) {
+		logger.info(error);
+		return;
+	}
+	logger.error(error);
+};
+
+/**
  * Middleware to handle authentication, storing the result in `req.auth` and the user in `req.user`.
  *
  * A request authenticates with exactly one mechanism, chosen by the credentials it includes:
@@ -128,7 +147,7 @@ export const authMiddleware = ({
 
 			return next();
 		} catch (error) {
-			logger.error(error);
+			logAuthError(error);
 			next(error);
 			return;
 		}
@@ -169,7 +188,7 @@ export const sessionAuthMiddleware = ({ requireAdmin = false }: { requireAdmin?:
 
 			return next();
 		} catch (error) {
-			logger.error(error);
+			logAuthError(error);
 			next(error);
 			return;
 		}
@@ -207,7 +226,7 @@ export const lyricAuthMiddleware = async (req: Request): Promise<PCGLUserAuthori
 
 		return result;
 	} catch (error) {
-		logger.error(error);
+		logAuthError(error);
 		// AuthZ rejecting the access token means the user is not authenticated
 		if (error instanceof lyricProvider.utils.errors.Unauthorized) {
 			return {

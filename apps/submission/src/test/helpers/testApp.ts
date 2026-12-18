@@ -213,8 +213,10 @@ export type TestServer = {
  * Starts the routers on an ephemeral port, with the same error handler the real server uses.
  */
 export const startTestServer = async (mountRoutes: (app: Express) => void): Promise<TestServer> => {
-	// Denied requests are logged as errors by the auth middleware, keep that out of the test output
+	// Denied requests are logged by the auth middleware, keep that out of the test output
 	mock.method(logger, 'error', () => undefined);
+	mock.method(logger, 'warn', () => undefined);
+	mock.method(logger, 'info', () => undefined);
 
 	const app = express();
 	mountRoutes(app);

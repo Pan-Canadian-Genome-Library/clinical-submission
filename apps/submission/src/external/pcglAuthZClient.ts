@@ -92,7 +92,13 @@ const refreshAuthZServiceToken = async (): Promise<void> => {
 			throw new lyricProvider.utils.errors.InternalServerError(errorMessage);
 		}
 
-		const responseBody: unknown = await response.json().catch(() => undefined);
+		let responseBody: unknown;
+		try {
+			responseBody = await response.json();
+		} catch (error) {
+			logger.error(error, `[AUTHZ]: The service token response body is not valid JSON.`);
+			throw new lyricProvider.utils.errors.InternalServerError(errorMessage);
+		}
 
 		const tokenResponse = ServiceTokenResponse.safeParse(responseBody);
 		if (tokenResponse.success) {
@@ -108,7 +114,8 @@ const refreshAuthZServiceToken = async (): Promise<void> => {
 				`[AUTHZ]: AuthZ rejected the service token request: ${errorResponse.data.error}. Check that AUTHZ_SERVICE_UUID matches the UUID registered for AUTHZ_SERVICE_ID "${authConfig.service.id}".`,
 			);
 		} else {
-			logger.error(`[AUTHZ]: The service token response has an unexpected format.`);
+			// Only the validation issues are logged, the response body could contain a service token
+			logger.error(tokenResponse.error, `[AUTHZ]: The service token response has an unexpected format.`);
 		}
 		throw new lyricProvider.utils.errors.InternalServerError(errorMessage);
 	};
@@ -162,7 +169,7 @@ const fetchAuthZResource = async (resource: string, token: string, options?: Req
 	const firstResponse = await _fetchFromAuthZ();
 	// CASE-1: Bad bearer token, the user is not authenticated
 	if (!firstResponse.ok && firstResponse.status === 401) {
-		logger.error(`[AUTHZ]: Bearer token is invalid`);
+		logger.warn(`[AUTHZ]: Bearer token is invalid`);
 
 		throw new lyricProvider.utils.errors.Unauthorized('The access token is invalid or expired.');
 	}
@@ -189,23 +196,26 @@ export const fetchUserData = async (token: string): Promise<PCGLUserAuthorizatio
 	const response = await fetchAuthZResource(`/user/me`, token);
 
 	if (!response.ok) {
-		const errorResponse = await response.json();
-
-		logger.error(`[AUTHZ]: Unable to verify user response from AUTHZ. ${JSON.stringify(errorResponse)}`);
+		const errorResponse = JSON.stringify(await response.json());
 
 		const responseMessage =
 			'Something went wrong while verifying PCGL user account information, please try again later.';
 
 		switch (response.status) {
 			case 401:
+				logger.warn(`[AUTHZ]: AuthZ rejected the user access token. ${errorResponse}`);
 				throw new lyricProvider.utils.errors.Unauthorized('The access token is invalid or expired.');
 			case 403:
+				// The service token was already refreshed and retried, so AuthZ is rejecting this service
+				logger.error(`[AUTHZ]: AuthZ rejected the request for user information. ${errorResponse}`);
 				throw new lyricProvider.utils.errors.Forbidden(responseMessage);
 			case 404:
+				logger.info(`[AUTHZ]: The user is not registered in AuthZ. ${errorResponse}`);
 				throw new lyricProvider.utils.errors.NotFound(
 					"This account is currently not associated within the PCGL project. This may be due to the fact that you haven't completed the onboarding process for new accounts, or have logged in with an account not previously used to access the service.",
 				);
 			default:
+				logger.error(`[AUTHZ]: Unable to verify user response from AUTHZ. ${errorResponse}`);
 				throw new lyricProvider.utils.errors.InternalServerError(responseMessage);
 		}
 	}
@@ -315,10 +325,20 @@ export const verifyServiceToken = async (serviceId: string, serviceToken: string
 		throw new lyricProvider.utils.errors.InternalServerError(errorMessage);
 	}
 
-	const responseBody: unknown = await response.json().catch(() => undefined);
+	let responseBody: unknown;
+	try {
+		responseBody = await response.json();
+	} catch (error) {
+		logger.error(error, `[AUTHZ]: The service token verification response body is not valid JSON.`);
+		throw new lyricProvider.utils.errors.InternalServerError(errorMessage);
+	}
+
 	const verificationResponse = ServiceTokenVerificationResponse.safeParse(responseBody);
 	if (!verificationResponse.success) {
-		logger.error(`[AUTHZ]: The service token verification response has an unexpected format.`);
+		logger.error(
+			verificationResponse.error,
+			`[AUTHZ]: The service token verification response has an unexpected format.`,
+		);
 		throw new lyricProvider.utils.errors.InternalServerError(errorMessage);
 	}
 
