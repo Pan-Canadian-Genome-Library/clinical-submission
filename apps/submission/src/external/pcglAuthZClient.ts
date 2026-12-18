@@ -17,18 +17,20 @@
  * ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-import { Request } from 'express';
 import urlJoin from 'url-join';
 
+import { ServiceAuthHeaders } from '@/auth/serviceAuth.js';
+import type { PCGLUserAuthorizationResult } from '@/auth/types.js';
 import { logger } from '@/common/logger.js';
-import { ActionIDs, type ActionIDsValues, type PCGLUserSession, PCGLUserSessionResult } from '@/common/types/auth.js';
-import { ServiceTokenResponse } from '@/common/validation/auth-validation.js';
 import {
+	AuthZErrorResponse,
 	authZStudyAuthorizationResponse,
 	authZUserInfo,
 	Groups,
 	type PCGLAuthZStudyAuthorizationRequest,
 	type PCGLAuthZUserInfoResponse,
+	ServiceTokenResponse,
+	ServiceTokenVerificationResponse,
 } from '@/common/validation/authz-validation.js';
 import { authConfig } from '@/config/authConfig.js';
 import { lyricProvider } from '@/core/provider.js';
@@ -41,43 +43,87 @@ import { lyricProvider } from '@/core/provider.js';
 let serviceToken: string | undefined = undefined;
 
 /**
- * Function to fetch AuthZ serviceToken to append to header requirement X-Service-Token
+ * Service token request to AuthZ currently in progress, or undefined when none is running.
  */
-const refreshAuthZServiceToken = async () => {
-	const { AUTHZ_ENDPOINT } = authConfig;
+let pendingRefreshAuthZServiceTokenRequest: Promise<void> | undefined = undefined;
 
-	try {
+/**
+ * Fetches a new AuthZ service token and stores it in `serviceToken`. Calls made while a
+ * request is in progress wait for that request instead of starting another.
+ * @throws InternalServerError when:
+ * - AuthZ cannot be reached
+ * - AuthZ responds with a status other than 200
+ * - AuthZ rejects the configured service UUID for the service ID
+ * - AuthZ responds without a token
+ */
+const refreshAuthZServiceToken = async (): Promise<void> => {
+	// If request is in progress, return that one.
+	if (pendingRefreshAuthZServiceTokenRequest) {
+		return pendingRefreshAuthZServiceTokenRequest;
+	}
+
+	// Actual request to AuthZ for the Service Token
+	const requestServiceToken = async (): Promise<void> => {
+		const { AUTHZ_ENDPOINT } = authConfig;
+		const errorMessage = 'System Error: Something went wrong connecting to the authorization service.';
+
 		const url = urlJoin(AUTHZ_ENDPOINT, `/service/${authConfig.service.id}/verify`);
 
-		const response = await fetch(url, {
-			method: 'POST',
-			headers: {
-				'Content-Type': 'application/json',
-			},
-			body: JSON.stringify({
-				service_uuid: authConfig.service.uuid,
-			}),
-		});
-		if (!response.ok) {
-			throw new lyricProvider.utils.errors.InternalServerError(
-				`Failed to fetch service token with status ${response.status}`,
+		let response: Response;
+		try {
+			response = await fetch(url, {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/json',
+				},
+				body: JSON.stringify({
+					service_uuid: authConfig.service.uuid,
+				}),
+			});
+		} catch (error) {
+			logger.error(error, `[AUTHZ]: Something went wrong fetching authz service token.`);
+			throw new lyricProvider.utils.errors.InternalServerError(errorMessage);
+		}
+
+		// Any status other than 200 is a failure, including 204 which AuthZ can return without a token.
+		if (response.status !== 200) {
+			const responseText = await response.text().catch(() => '');
+			logger.error(`[AUTHZ]: Service token request failed with status ${response.status}. ${responseText}`);
+			throw new lyricProvider.utils.errors.InternalServerError(errorMessage);
+		}
+
+		let responseBody: unknown;
+		try {
+			responseBody = await response.json();
+		} catch (error) {
+			logger.error(error, `[AUTHZ]: The service token response body is not valid JSON.`);
+			throw new lyricProvider.utils.errors.InternalServerError(errorMessage);
+		}
+
+		const tokenResponse = ServiceTokenResponse.safeParse(responseBody);
+		if (tokenResponse.success) {
+			serviceToken = tokenResponse.data.token;
+			return;
+		}
+
+		// AuthZ responds with status 200 and an error body when the service UUID does not match the UUID
+		// registered for the service ID.
+		const errorResponse = AuthZErrorResponse.safeParse(responseBody);
+		if (errorResponse.success) {
+			logger.error(
+				`[AUTHZ]: AuthZ rejected the service token request: ${errorResponse.data.error}. Check that AUTHZ_SERVICE_UUID matches the UUID registered for AUTHZ_SERVICE_ID "${authConfig.service.id}".`,
 			);
+		} else {
+			// Only the validation issues are logged, the response body could contain a service token
+			logger.error(tokenResponse.error, `[AUTHZ]: The service token response has an unexpected format.`);
 		}
-		const tokenResponse = await response.json();
+		throw new lyricProvider.utils.errors.InternalServerError(errorMessage);
+	};
 
-		const validatedAuthZData = ServiceTokenResponse.safeParse(tokenResponse);
-
-		if (!validatedAuthZData.success) {
-			throw new Error(`Malformed token response`);
-		}
-
-		serviceToken = validatedAuthZData.data.token;
-	} catch (error) {
-		logger.error(error, `[AUTHZ]: Something went wrong fetching authz service token.`);
-		throw new lyricProvider.utils.errors.InternalServerError(
-			`Bad request: Something went wrong fetching from authz service`,
-		);
-	}
+	pendingRefreshAuthZServiceTokenRequest = requestServiceToken().finally(() => {
+		pendingRefreshAuthZServiceTokenRequest = undefined;
+	});
+	return pendingRefreshAuthZServiceTokenRequest;
 };
 
 /**
@@ -116,17 +162,24 @@ const fetchAuthZResource = async (resource: string, token: string, options?: Req
 		await refreshAuthZServiceToken();
 	}
 
-	const firstResponse = await _fetchFromAuthZ();
-	// CASE-1: Bad bearer token
-	if (!firstResponse.ok && firstResponse.status === 401) {
-		logger.error(`[AUTHZ]: Bearer token is invalid`);
+	// store the current token so that if a failure happens we can check if a concurrent request replaces it
+	const tokenUsed = serviceToken;
 
-		throw new Error('Something went wrong while verifying PCGL user account information, please try again later.');
+	// Make the actual desired request
+	const firstResponse = await _fetchFromAuthZ();
+	// CASE-1: Bad bearer token, the user is not authenticated
+	if (!firstResponse.ok && firstResponse.status === 401) {
+		logger.warn(`[AUTHZ]: Bearer token is invalid`);
+
+		throw new lyricProvider.utils.errors.Unauthorized('The access token is invalid or expired.');
 	}
 	// CASE-2: Bad serviceToken
 	// Trigger refresh service token and recall with the new token
 	if (!firstResponse.ok && firstResponse.status === 403) {
-		await refreshAuthZServiceToken();
+		// Check if the service token was replaced while the first request was in flight
+		if (serviceToken === tokenUsed) {
+			await refreshAuthZServiceToken();
+		}
 		return await _fetchFromAuthZ();
 	}
 
@@ -134,30 +187,35 @@ const fetchAuthZResource = async (resource: string, token: string, options?: Req
 };
 
 /**
- *	Fetches user data from authz. This user information is then return as a user object PCGLUserSessionResult
+ *	Fetches user data from authz. This user information is then return as a user object PCGLUserAuthorizationResult
  * @param token Access token from Authz
- * @returns validated object of UserDataResponse
+ * @returns the user mapped from the AuthZ `/user/me` response
+ * @throws Unauthorized when AuthZ rejects the access token.
  */
-export const fetchUserData = async (token: string): Promise<PCGLUserSessionResult> => {
+export const fetchUserData = async (token: string): Promise<PCGLUserAuthorizationResult> => {
 	const response = await fetchAuthZResource(`/user/me`, token);
 
 	if (!response.ok) {
-		const errorResponse = await response.json();
-
-		logger.error(`[AUTHZ]: Unable to verify user response from AUTHZ. ${JSON.stringify(errorResponse)}`);
+		const errorResponse = JSON.stringify(await response.json());
 
 		const responseMessage =
 			'Something went wrong while verifying PCGL user account information, please try again later.';
 
 		switch (response.status) {
 			case 401:
+				logger.warn(`[AUTHZ]: AuthZ rejected the user access token. ${errorResponse}`);
+				throw new lyricProvider.utils.errors.Unauthorized('The access token is invalid or expired.');
 			case 403:
+				// The service token was already refreshed and retried, so AuthZ is rejecting this service
+				logger.error(`[AUTHZ]: AuthZ rejected the request for user information. ${errorResponse}`);
 				throw new lyricProvider.utils.errors.Forbidden(responseMessage);
 			case 404:
+				logger.info(`[AUTHZ]: The user is not registered in AuthZ. ${errorResponse}`);
 				throw new lyricProvider.utils.errors.NotFound(
 					"This account is currently not associated within the PCGL project. This may be due to the fact that you haven't completed the onboarding process for new accounts, or have logged in with an account not previously used to access the service.",
 				);
 			default:
+				logger.error(`[AUTHZ]: Unable to verify user response from AUTHZ. ${errorResponse}`);
 				throw new lyricProvider.utils.errors.InternalServerError(responseMessage);
 		}
 	}
@@ -172,7 +230,7 @@ export const fetchUserData = async (token: string): Promise<PCGLUserSessionResul
 		throw new lyricProvider.utils.errors.ServiceUnavailable('User object response has unexpected format');
 	}
 
-	const userTokenInfo: PCGLUserSessionResult = {
+	const userTokenInfo: PCGLUserAuthorizationResult = {
 		user: {
 			username: `${responseValidation.data.userinfo.pcgl_id}`,
 			isAdmin: responseValidation.data.userinfo.data_admin,
@@ -223,69 +281,75 @@ export const getUserInformation = async (accessToken: string): Promise<PCGLAuthZ
 };
 
 /**
- * Checks if the user has allowed access to the given study based on their PCGL user session.
- * @param study Study user is trying to get access to
- * @param userStudies An array of user studies
- * @returns True or false depending if the user has access to the study
+ * Asks AuthZ whether a service token was issued to the service with the given service ID,
+ * using `GET /service/{service_id}/verify`.
+ *
+ * Returns:
+ * - true when AuthZ confirms the token belongs to the service
+ * - false when the token does not belong to the service, or AuthZ does not recognize the service ID
+ *
+ * @throws InternalServerError when:
+ * - AuthZ cannot be reached
+ * - AuthZ responds with a status other than 200 or 403
+ * - AuthZ responds with a malformed body
  */
-export const hasAllowedAccess = (study: string, action: ActionIDsValues, user?: PCGLUserSession): boolean => {
-	const { enabled } = authConfig;
+export const verifyServiceToken = async (serviceId: string, serviceToken: string): Promise<boolean> => {
+	const { AUTHZ_ENDPOINT } = authConfig;
+	const errorMessage = 'System Error: Something went wrong connecting to the authorization service.';
 
-	// If auth is disabled or if the user is an admin, skip all auth steps
-	if (!enabled || user?.isAdmin) {
-		return true;
+	const url = urlJoin(AUTHZ_ENDPOINT, `/service/${encodeURIComponent(serviceId)}/verify`);
+
+	let response: Response;
+	try {
+		response = await fetch(url, {
+			method: 'GET',
+			headers: {
+				[ServiceAuthHeaders.SERVICE_TOKEN]: serviceToken,
+			},
+		});
+	} catch (error) {
+		logger.error(error, `[AUTHZ]: Something went wrong verifying service token.`);
+		throw new lyricProvider.utils.errors.InternalServerError(errorMessage);
 	}
 
-	if (user === undefined) {
+	// AuthZ responds with 403 when it cannot find the service ID in its service store.
+	if (response.status === 403) {
+		const responseText = await response.text().catch(() => '');
+		logger.warn(`[AUTHZ]: AuthZ could not verify a token for service "${serviceId}". ${responseText}`);
 		return false;
 	}
 
-	switch (action) {
-		case ActionIDs.READ:
-			return user.allowedReadOrganizations.some((currentStudy) => currentStudy === study);
-		case ActionIDs.WRITE:
-			return user.allowedWriteOrganizations.some((currentStudy) => currentStudy === study);
-		default:
-			return user.allowedWriteOrganizations.some((currentStudy) => currentStudy === study);
-	}
-};
-
-/**
- *	Function that takes in request object, checks if there's an authorization header and returns its token
- *  Only works with Bearer type authorization values
- *
- * @param req Request object
- * @returns Access token or undefined depending if authorization header exists or authorization type is NOT Bearer
- */
-export const extractAccessTokenFromHeader = (req: Request): string | undefined => {
-	const authHeader = req.headers['authorization'];
-	if (!authHeader || !authHeader.startsWith('Bearer ')) {
-		return;
+	if (response.status !== 200) {
+		const responseText = await response.text().catch(() => '');
+		logger.error(`[AUTHZ]: Service token verification failed with status ${response.status}. ${responseText}`);
+		throw new lyricProvider.utils.errors.InternalServerError(errorMessage);
 	}
 
-	return authHeader.replace('Bearer ', '').trim();
+	let responseBody: unknown;
+	try {
+		responseBody = await response.json();
+	} catch (error) {
+		logger.error(error, `[AUTHZ]: The service token verification response body is not valid JSON.`);
+		throw new lyricProvider.utils.errors.InternalServerError(errorMessage);
+	}
+
+	const verificationResponse = ServiceTokenVerificationResponse.safeParse(responseBody);
+	if (!verificationResponse.success) {
+		logger.error(
+			verificationResponse.error,
+			`[AUTHZ]: The service token verification response has an unexpected format.`,
+		);
+		throw new lyricProvider.utils.errors.InternalServerError(errorMessage);
+	}
+
+	return verificationResponse.data.result;
 };
 
 /**
- *	Function that takes in request object, checks if there's a session with an access token, and returns the token.
- *  Only works with requests from Submission UI, i.e. requests with a session.
- *
- * @param req Request object
- * @returns Access token or undefined depending if the request includes a session.account.accesstoken
- */
-export const extractAccessTokenFromSession = (req: Request): string | undefined => {
-	return req.session?.account?.accessToken;
-};
-
-/**
- * @param groups List of groups user belongs to
- * @returns array of strings with names of the groups
+ * Returns the names of the groups the user belongs to, or an empty array when AuthZ returned no groups.
  */
 const extractUserGroups = ({ groups }: Groups): string[] => {
-	if (groups === undefined) {
-		return [];
-	}
-	return groups.map((currentGroup) => currentGroup.name);
+	return (groups ?? []).map((currentGroup) => currentGroup.name);
 };
 
 export const getStudyById = async (studyId: string, token: string) => {

@@ -36,16 +36,6 @@ export const authZUserInfo = zod.object({
 		editable_studies: zod.array(zod.string()).optional(),
 		readable_studies: zod.array(zod.string()).optional(),
 	}),
-	dac_authorizations: zod
-		.array(
-			zod.object({
-				study_id: zod.string(),
-				start_date: zod.string(),
-				end_date: zod.string(),
-			}),
-		)
-		.optional()
-		.default([]),
 	groups: zod
 		.array(
 			zod.object({
@@ -76,3 +66,27 @@ export const authzStudyAuthorizationRequest = authZStudyAuthorizationResponse.ex
 	creation_date: authZStudyAuthorizationResponse.shape.creation_date.optional(),
 });
 export type PCGLAuthZStudyAuthorizationRequest = zod.infer<typeof authzStudyAuthorizationRequest>;
+
+/**
+ * AuthZ `POST /service/{service_id}/verify` response containing a new service token.
+ */
+export const ServiceTokenResponse = zod.object({
+	token: zod.string(),
+});
+export type ServiceTokenResponse = zod.infer<typeof ServiceTokenResponse>;
+
+/**
+ * AuthZ response to verifying a service token. `result` is true when the token belongs to the service.
+ */
+export const ServiceTokenVerificationResponse = zod.object({
+	result: zod.boolean(),
+});
+export type ServiceTokenVerificationResponse = zod.infer<typeof ServiceTokenVerificationResponse>;
+
+/**
+ * Error body returned by AuthZ, e.g. `{ "error": "Service UUID does not match service name" }`.
+ */
+export const AuthZErrorResponse = zod.object({
+	error: zod.string(),
+});
+export type AuthZErrorResponse = zod.infer<typeof AuthZErrorResponse>;

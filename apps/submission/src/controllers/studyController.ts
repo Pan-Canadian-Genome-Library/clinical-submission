@@ -17,6 +17,7 @@
  * ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+import { extractAccessTokenFromHeader } from '@/auth/index.js';
 import { logger } from '@/common/logger.js';
 import {
 	createStudy,
@@ -28,11 +29,7 @@ import {
 } from '@/common/validation/study-validation.js';
 import { lyricProvider } from '@/core/provider.js';
 import { getDbInstance } from '@/db/index.js';
-import {
-	createStudy as createAuthzStudy,
-	extractAccessTokenFromHeader,
-	getStudyById as getAuthzStudyById,
-} from '@/external/pcglAuthZClient.js';
+import { createStudy as createAuthzStudy, getStudyById as getAuthzStudyById } from '@/external/pcglAuthZClient.js';
 import { validateRequest } from '@/middleware/requestValidation.js';
 import dacService from '@/service/dacService.js';
 import { studyService } from '@/service/studyService.js';
@@ -134,7 +131,7 @@ export const createNewStudy = validateRequest(createStudy, async (req, res, next
 		const { getDacById } = dacService(db);
 
 		if (!accessToken) {
-			throw new lyricProvider.utils.errors.Forbidden('Unauthorized: No access token provided');
+			throw new lyricProvider.utils.errors.Unauthorized('No access token provided');
 		}
 
 		const studyTransaction = await db.transaction(async (transaction) => {
@@ -274,7 +271,7 @@ export const addDacIdToStudy = validateRequest(dacToStudy, async (req, res, next
 		const dacRepo = dacService(db);
 
 		if (!accessToken) {
-			throw new lyricProvider.utils.errors.Forbidden('Unauthorized: No access token provided');
+			throw new lyricProvider.utils.errors.Unauthorized('No access token provided');
 		}
 
 		const studyFound = await studyRepo.getStudyById(studyId);
