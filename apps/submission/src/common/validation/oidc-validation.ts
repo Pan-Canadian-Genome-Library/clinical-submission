@@ -17,29 +17,29 @@
  * ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-import { z } from 'zod';
+import { z as zod } from 'zod';
 
-export const oidcUserInfoResponseSchema = z.object({
-	sub: z.string(),
-	given_name: z.string().optional(),
-	family_name: z.string().optional(),
-	email: z.string().optional(),
-	idp_name: z.string().optional(),
+export const oidcUserInfoResponseSchema = zod.object({
+	sub: zod.string(),
+	given_name: zod.string().optional(),
+	family_name: zod.string().optional(),
+	email: zod.string().optional(),
+	idp_name: zod.string().optional(),
 });
-export type OIDCUserInfoResponse = z.infer<typeof oidcUserInfoResponseSchema>;
+export type OIDCUserInfoResponse = zod.infer<typeof oidcUserInfoResponseSchema>;
 
-export const oidcTokenResponseSchema = z
+export const oidcTokenResponseSchema = zod
 	.object({
-		access_token: z.string(),
-		refresh_token: z.string(),
-		refresh_token_iat: z.number(),
-		id_token: z.string(),
-		refresh_token_lifetime: z.number(),
+		access_token: zod.string(),
+		refresh_token: zod.string(),
+		refresh_token_iat: zod.number(),
+		id_token: zod.string(),
+		refresh_token_lifetime: zod.number(),
 	})
 	.or(
-		z.object({
-			error: z.string(),
-			error_description: z.string(),
+		zod.object({
+			error: zod.string(),
+			error_description: zod.string(),
 		}),
 	);
-export type OIDCTokenResponse = z.infer<typeof oidcTokenResponseSchema>;
+export type OIDCTokenResponse = zod.infer<typeof oidcTokenResponseSchema>;
