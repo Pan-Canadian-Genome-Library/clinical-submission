@@ -62,7 +62,7 @@ describe('audit and migration endpoints', () => {
 		describe(endpoint.name, () => {
 			it('denies a request without a token', async () => {
 				const { status } = await server.request('GET', endpoint.path);
-				assert.equal(status, 403);
+				assert.equal(status, 401);
 			});
 
 			for (const user of nonAdmins) {

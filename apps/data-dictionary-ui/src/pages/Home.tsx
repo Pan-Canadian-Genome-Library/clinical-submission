@@ -19,15 +19,68 @@
 
 import HeaderPCGL from '@/components/Header';
 import '../styles/App.css';
-import { DictionaryTable } from '@overture-stack/lectern-ui';
+import {
+	DictionaryStaticDataProvider,
+	DictionaryTableStateProvider,
+	DictionaryTableViewer,
+	sortDictionariesByVersion,
+	type StaticDictionaryProviderProps,
+} from '@overture-stack/lectern-ui';
+import { useEffect, useState } from 'react';
 import Footer from '@/components/Footer';
+import TemplatesDownloadButton from '@/components/TemplatesDownloadButton';
+
+type Dictionaries = StaticDictionaryProviderProps['staticDictionaries'];
+
+// Only the latest dictionary version is displayed, so the version switcher is not shown.
+const fetchDictionaries = async (params: Record<string, string>, signal: AbortSignal): Promise<Dictionaries> => {
+	const response = await fetch(`${__API_PROXY_PATH__}/dictionaries?${new URLSearchParams(params)}`, { signal });
+	if (!response.ok) {
+		throw new Error(`Failed to fetch dictionary (HTTP ${response.status})`);
+	}
+	return response.json();
+};
+
+const fetchLatestDictionary = async (signal: AbortSignal): Promise<Dictionaries> => {
+	const name = __BASE_DICTIONARY_SCHEMA__;
+	const [latest] = sortDictionariesByVersion(await fetchDictionaries({ name }, signal));
+	if (!latest) {
+		throw new Error(`Dictionary ${name} not found`);
+	}
+	const [dictionary] = await fetchDictionaries({ name, version: latest.version }, signal);
+	if (!dictionary) {
+		throw new Error(`Dictionary ${name} version ${latest.version} not found`);
+	}
+	return [dictionary];
+};
 
 function Home() {
+	const [dictionaries, setDictionaries] = useState<Dictionaries>();
+	const [error, setError] = useState<string>();
+
+	useEffect(() => {
+		const controller = new AbortController();
+		fetchLatestDictionary(controller.signal)
+			.then(setDictionaries)
+			.catch((e: unknown) => {
+				if (!controller.signal.aborted) setError(e instanceof Error ? e.message : String(e));
+			});
+		return () => controller.abort();
+	}, []);
+
 	return (
 		<div className="container">
 			<HeaderPCGL />
 			<main className="wrapper">
-				<DictionaryTable lecternUrl={__API_PROXY_PATH__} dictionaryName={__BASE_DICTIONARY_SCHEMA__} />
+				{error && <p role="alert">{error}</p>}
+				{dictionaries && (
+					<DictionaryStaticDataProvider staticDictionaries={dictionaries}>
+						<DictionaryTableStateProvider>
+							<TemplatesDownloadButton />
+							<DictionaryTableViewer />
+						</DictionaryTableStateProvider>
+					</DictionaryStaticDataProvider>
+				)}
 			</main>
 			<Footer />
 		</div>

@@ -25,42 +25,12 @@ import { RequestValidation } from '@/middleware/requestValidation.js';
 
 import { stringNotEmpty } from './common.js';
 
-export const oidcUserInfoResponseSchema = z.object({
-	sub: z.string(),
-	given_name: z.string().optional(),
-	family_name: z.string().optional(),
-	email: z.string().optional(),
-	idp_name: z.string().optional(),
-});
-export type OIDCUserInfoResponse = z.infer<typeof oidcUserInfoResponseSchema>;
-
-export const oidcTokenResponseSchema = z
-	.object({
-		access_token: z.string(),
-		refresh_token: z.string(),
-		refresh_token_iat: z.number(),
-		id_token: z.string(),
-		refresh_token_lifetime: z.number(),
-	})
-	.or(
-		z.object({
-			error: z.string(),
-			error_description: z.string(),
-		}),
-	);
-export type OIDCTokenResponse = z.infer<typeof oidcTokenResponseSchema>;
-
 export interface OIDCCodeParams extends ParsedQs {
 	code: string;
 }
 
-export const OIDCCodeResponse: RequestValidation<object, OIDCCodeParams, ParamsDictionary> = {
+export const AuthOIDCTokenRequest: RequestValidation<object, OIDCCodeParams, ParamsDictionary> = {
 	query: z.object({
 		code: stringNotEmpty,
 	}),
 };
-
-export const ServiceTokenResponse = z.object({
-	token: z.string(),
-});
-export type ServiceTokenResponse = z.infer<typeof ServiceTokenResponse>;
