@@ -25,7 +25,7 @@ import { after, afterEach, before, beforeEach, describe, it, mock } from 'node:t
 import { lyricProvider } from '@/core/provider.js';
 import { submissionRouter } from '@/routes/submission.js';
 
-import { startTestServer, stubAuthZ, type TestServer } from './helpers/testApp.js';
+import { startTestServer, stubAuthZ, TEST_SERVICES, type TestServer } from './helpers/testApp.js';
 
 const submissionIn = (id: number, organization: string, createdBy: string) => ({
 	id,
@@ -99,11 +99,24 @@ describe('submission endpoints', () => {
 		}
 	});
 
+	describe('service credentials', () => {
+		it('are rejected, as services cannot use the submission endpoints', async () => {
+			const { status } = await server.request('GET', '/submission/1', {
+				headers: {
+					'X-Service-ID': TEST_SERVICES.indexer.serviceId,
+					'X-Service-Token': TEST_SERVICES.indexer.serviceToken,
+				},
+			});
+			assert.equal(status, 400);
+		});
+	});
+
 	describe('GET /submission/:submissionId', () => {
 		it('denies users without WRITE access to the study', async () => {
 			for (const as of [undefined, 'reader', 'outsider'] as const) {
 				const { status } = await server.request('GET', '/submission/1', { as });
-				assert.equal(status, 403, `as ${as}`);
+				// Requests without a token are unauthenticated (401), the rest are unauthorized (403)
+				assert.equal(status, as === undefined ? 401 : 403, `as ${as}`);
 			}
 		});
 
@@ -125,7 +138,8 @@ describe('submission endpoints', () => {
 		it('denies users without WRITE access to the study, without reading the details', async () => {
 			for (const as of [undefined, 'reader', 'outsider'] as const) {
 				const { status } = await server.request('GET', '/submission/1/details', { as });
-				assert.equal(status, 403, `as ${as}`);
+				// Requests without a token are unauthenticated (401), the rest are unauthorized (403)
+				assert.equal(status, as === undefined ? 401 : 403, `as ${as}`);
 			}
 			assert.equal(services.getSubmissionDetailsById.mock.callCount(), 0);
 		});
@@ -142,7 +156,8 @@ describe('submission endpoints', () => {
 		it('denies users without WRITE access to the organization, without querying submissions', async () => {
 			for (const as of [undefined, 'reader', 'outsider'] as const) {
 				const { status } = await server.request('GET', '/submission/category/1?organization=STUDY-A', { as });
-				assert.equal(status, 403, `as ${as}`);
+				// Requests without a token are unauthenticated (401), the rest are unauthorized (403)
+				assert.equal(status, as === undefined ? 401 : 403, `as ${as}`);
 			}
 			assert.equal(services.getSubmissionsByCategory.mock.callCount(), 0);
 		});
@@ -188,7 +203,8 @@ describe('submission endpoints', () => {
 		it('denies users without WRITE access to the study', async () => {
 			for (const as of [undefined, 'outsider'] as const) {
 				const { status } = await server.request('DELETE', '/submission/1', { as });
-				assert.equal(status, 403, `as ${as}`);
+				// Requests without a token are unauthenticated (401), the rest are unauthorized (403)
+				assert.equal(status, as === undefined ? 401 : 403, `as ${as}`);
 			}
 			assert.equal(services.deleteActiveSubmissionById.mock.callCount(), 0);
 		});
@@ -219,7 +235,8 @@ describe('submission endpoints', () => {
 		it('denies users without WRITE access to the study', async () => {
 			for (const as of [undefined, 'reader', 'outsider'] as const) {
 				const { status } = await server.request('POST', '/submission/category/1/commit/1', { as });
-				assert.equal(status, 403, `as ${as}`);
+				// Requests without a token are unauthenticated (401), the rest are unauthorized (403)
+				assert.equal(status, as === undefined ? 401 : 403, `as ${as}`);
 			}
 			assert.equal(services.commitSubmission.mock.callCount(), 0);
 		});

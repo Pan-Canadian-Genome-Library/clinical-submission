@@ -25,13 +25,13 @@ import {
 	VIEW_TYPE,
 } from '@overture-stack/lyric';
 
+import { hasAllowedAccess, isAuthorizedService } from '@/auth/index.js';
 import { asArray, convertToViewType } from '@/common/formatUtils.js';
 import { getDataById } from '@/common/validation/data-validation.js';
 import { env } from '@/config/envConfig.js';
 import { lyricProvider } from '@/core/provider.js';
 import { getDbInstance } from '@/db/index.js';
 import type { IDGenerationConfigRecord } from '@/db/types.js';
-import { hasAllowedAccess } from '@/external/pcglAuthZClient.js';
 import { generateEntityHash } from '@/internal/id-manager/utils.js';
 import { validateRequest } from '@/middleware/requestValidation.js';
 import {
@@ -149,7 +149,7 @@ const getCategoryById = validateRequest(
 				throw new lyricProvider.utils.errors.NotFound(`No Study found with categoryId "${category.id}".`);
 			}
 
-			const hasReadAccess = hasAllowedAccess(studyByCategory.study_id, 'READ', user);
+			const hasReadAccess = hasAllowedAccess(studyByCategory.study_id, 'READ', user) || isAuthorizedService(req.auth);
 			if (!hasReadAccess) {
 				throw new lyricProvider.utils.errors.Forbidden(
 					'User is not authorized to read submitted data for this organization',
@@ -227,7 +227,7 @@ const getCategoryBySystemId = validateRequest(
 				throw new lyricProvider.utils.errors.NotFound(`No Study found with categoryId "${category.id}".`);
 			}
 
-			const hasReadAccess = hasAllowedAccess(studyByCategory.study_id, 'READ', user);
+			const hasReadAccess = hasAllowedAccess(studyByCategory.study_id, 'READ', user) || isAuthorizedService(req.auth);
 			if (!hasReadAccess) {
 				throw new lyricProvider.utils.errors.Forbidden(
 					'User is not authorized to read submitted data for this organization',
@@ -304,7 +304,7 @@ const getCategoryByOrganization = validateRequest(
 				);
 			}
 
-			const hasReadAccess = hasAllowedAccess(organization, 'READ', user);
+			const hasReadAccess = hasAllowedAccess(organization, 'READ', user) || isAuthorizedService(req.auth);
 			if (!hasReadAccess) {
 				throw new lyricProvider.utils.errors.Forbidden(
 					'User is not authorized to read submitted data for this organization',
@@ -401,7 +401,7 @@ const getSubmittedDataByQuery = validateRequest(
 				);
 			}
 
-			const hasReadAccess = hasAllowedAccess(organization, 'READ', user);
+			const hasReadAccess = hasAllowedAccess(organization, 'READ', user) || isAuthorizedService(req.auth);
 			if (!hasReadAccess) {
 				throw new lyricProvider.utils.errors.Forbidden(
 					'User is not authorized to read submitted data for this organization',
