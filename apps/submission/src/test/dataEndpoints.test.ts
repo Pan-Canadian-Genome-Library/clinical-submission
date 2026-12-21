@@ -29,7 +29,15 @@ import { study } from '@/db/schemas/studiesSchema.js';
 import { generateEntityHash } from '@/internal/id-manager/utils.js';
 import { dataRouter } from '@/routes/data.js';
 
-import { connectTestDb, startTestServer, stubAuthZ, stubDbTables, type TestServer } from './helpers/testApp.js';
+import {
+	connectTestDb,
+	startTestServer,
+	stubAuthZ,
+	stubDbTables,
+	TEST_SERVICES,
+	TEST_USERS,
+	type TestServer,
+} from './helpers/testApp.js';
 
 const STUDIES = [
 	{ study_id: 'STUDY-A', category_id: 1 },
@@ -524,12 +532,97 @@ describe('data endpoints', () => {
 		});
 	});
 
+	describe('a verified service', () => {
+		const headers = {
+			'X-Service-ID': TEST_SERVICES.indexer.serviceId,
+			'X-Service-Token': TEST_SERVICES.indexer.serviceToken,
+		};
+
+		it('reads every study, without restricted data', async () => {
+			for (const [categoryId, organization] of [
+				[1, 'STUDY-A'],
+				[2, 'STUDY-B'],
+			] as const) {
+				const byCategory = await server.request('GET', `/data/category/${categoryId}`, { headers });
+				assert.equal(byCategory.status, 200);
+				assertNoRestrictedData(byCategory.body);
+				assertContains(byCategory.body, 'Female', 'DRUG-X');
+
+				const byOrganization = await server.request(
+					'GET',
+					`/data/category/${categoryId}/organization/${organization}`,
+					{
+						headers,
+					},
+				);
+				assert.equal(byOrganization.status, 200);
+				assertNoRestrictedData(byOrganization.body);
+
+				const query = await server.request('POST', `/data/category/${categoryId}/organization/${organization}/query`, {
+					headers,
+					body: { op: 'in', content: { fieldName: 'gender', value: ['Female'] } },
+				});
+				assert.equal(query.status, 200);
+				assertNoRestrictedData(query.body);
+
+				const bySystemId = await server.request('GET', `/data/category/${categoryId}/id/${organization}-treatment`, {
+					headers,
+				});
+				assert.equal(bySystemId.status, 200);
+				assertNoRestrictedData(bySystemId.body);
+			}
+		});
+
+		it('is denied when the service token does not belong to the service, without querying', async () => {
+			const { status } = await server.request('GET', '/data/category/1', {
+				headers: { ...headers, 'X-Service-Token': 'not-the-indexer-token' },
+			});
+			assert.equal(status, 401);
+			assert.equal(lyric.getSubmittedDataByCategory.mock.callCount(), 0);
+		});
+
+		it('is denied when AuthZ does not know the service ID, without querying', async () => {
+			const { status } = await server.request('GET', '/data/category/1', {
+				headers: { ...headers, 'X-Service-ID': 'unknown-service' },
+			});
+			assert.equal(status, 401);
+			assert.equal(lyric.getSubmittedDataByCategory.mock.callCount(), 0);
+		});
+
+		it('is denied when only one of the service headers is sent, without querying', async () => {
+			for (const [name, value] of Object.entries(headers)) {
+				const { status } = await server.request('GET', '/data/category/1', { headers: { [name]: value } });
+				assert.equal(status, 401, name);
+			}
+			assert.equal(lyric.getSubmittedDataByCategory.mock.callCount(), 0);
+		});
+
+		it('is rejected when the request also has a bearer token, without querying', async () => {
+			for (const token of [TEST_USERS.admin.token, 'not-a-token']) {
+				const { status } = await server.request('GET', '/data/category/1', {
+					headers: { ...headers, Authorization: `Bearer ${token}` },
+				});
+				assert.equal(status, 400);
+			}
+			assert.equal(lyric.getSubmittedDataByCategory.mock.callCount(), 0);
+		});
+	});
+
 	describe('users without READ access', () => {
 		it('are denied, without querying', async () => {
 			for (const as of [undefined, 'outsider'] as const) {
 				const { status } = await server.request('GET', '/data/category/1', { as });
-				assert.equal(status, 403, `as ${as}`);
+				// Requests without a token are unauthenticated (401), the rest are unauthorized (403)
+				assert.equal(status, as === undefined ? 401 : 403, `as ${as}`);
 			}
+			assert.equal(lyric.getSubmittedDataByCategory.mock.callCount(), 0);
+		});
+
+		it('are unauthenticated when AuthZ rejects their access token, without querying', async () => {
+			const { status } = await server.request('GET', '/data/category/1', {
+				headers: { Authorization: 'Bearer not-a-known-token' },
+			});
+			assert.equal(status, 401);
 			assert.equal(lyric.getSubmittedDataByCategory.mock.callCount(), 0);
 		});
 	});

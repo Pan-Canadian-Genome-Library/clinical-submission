@@ -48,15 +48,6 @@ const authGeneratedSessionValues = z.object({
 		editableStudies: z.array(z.string()).optional(),
 		readableStudies: z.array(z.string()).optional(),
 	}),
-	dacAuthorizations: z.array(
-		z
-			.object({
-				studyId: z.string(),
-				startDate: z.string(),
-				endDate: z.string(),
-			})
-			.optional(),
-	),
 	groups: z
 		.array(
 			z.object({
@@ -75,7 +66,6 @@ export const partialSessionState = authGeneratedSessionValues.pick({
 	givenName: true,
 	familyName: true,
 	emails: true,
-	dacAuthorizations: true,
 	dataAdmin: true,
 	groups: true,
 	idpName: true,

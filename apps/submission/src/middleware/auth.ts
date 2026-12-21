@@ -19,26 +19,74 @@
 
 import { NextFunction, Request, Response } from 'express';
 
-import { logger } from '@/common/logger.js';
-import type { PCGLRequestWithUser, PCGLUserSessionResult } from '@/common/types/auth.js';
-import { authConfig } from '@/config/authConfig.js';
-import { lyricProvider } from '@/core/provider.js';
 import {
 	extractAccessTokenFromHeader,
 	extractAccessTokenFromSession,
-	fetchUserData,
-} from '@/external/pcglAuthZClient.js';
+	extractServiceCredentialsFromHeader,
+	hasServiceAuthHeaders,
+	type PCGLRequestAuth,
+	type PCGLRequestWithUser,
+	type PCGLUserAuthorizationResult,
+} from '@/auth/index.js';
+import { logger } from '@/common/logger.js';
+import { authConfig } from '@/config/authConfig.js';
+import { lyricProvider } from '@/core/provider.js';
+import { fetchUserData, verifyServiceToken } from '@/external/pcglAuthZClient.js';
+
+declare module 'express-serve-static-core' {
+	interface Request {
+		/**
+		 * Outcome of `authMiddleware` or `sessionAuthMiddleware` for this request. Undefined when neither ran on the
+		 * route, or auth is disabled.
+		 */
+		auth?: PCGLRequestAuth;
+	}
+}
 
 /**
- * Middleware to handle authentication that returns PCGLUserSessionResult to req.user.
- * The middleware validates whether a token exists, in the browser session or auth header;
- * if valid, the user information returned from the authz service is added to `req.user`.
- * Optionally, when `requireAdmin` is `true`, the middleware restricts access to admin users only.
- * Any additional checks for user permissions must be done on the controller level from the passed `req.user` object
- *
- * @param requireAdmin Boolean for if the user must be an admin or not
+ * Logs an error thrown while authenticating a request, at a level matching its cause:
+ * - warn for rejected credentials or permissions
+ * - info for other client errors, such as malformed requests or users not registered in AuthZ
+ * - error for everything else, such as AuthZ being unreachable or responding with malformed data
  */
-export const authMiddleware = ({ requireAdmin = false }: { requireAdmin?: boolean } = {}) => {
+const logAuthError = (error: unknown): void => {
+	const { errors } = lyricProvider.utils;
+	if (error instanceof errors.Unauthorized || error instanceof errors.Forbidden) {
+		logger.warn(error);
+		return;
+	}
+	if (error instanceof errors.BadRequest || error instanceof errors.NotFound) {
+		logger.info(error);
+		return;
+	}
+	logger.error(error);
+};
+
+/**
+ * Middleware to handle authentication, storing the result in `req.auth` and the user in `req.user`.
+ *
+ * A request authenticates with exactly one mechanism, chosen by the credentials it includes:
+ * - Service requests: requests with the service ID and service token headers. The token is verified with AuthZ and
+ *   the result is added to `req.auth.service`. Verified services skip the user checks, including `requireAdmin`.
+ * - User requests: requests without service headers. An access token is required, read from the browser session or,
+ *   when the session has none, the `Authorization` bearer token. The user information returned from AuthZ is added
+ *   to `req.user` and `req.auth.user`. When `requireAdmin` is `true`, only admin users are allowed.
+ *
+ * Failure cases:
+ * - 400 Bad Request when the request includes service headers along with an `Authorization` header or a session
+ *   access token.
+ * - 400 Bad Request when the request includes service headers and `allowServices` is `false`.
+ * - 401 Unauthorized when only one of the two service headers is present, or the service token fails verification.
+ * - 401 Unauthorized when a user request has no access token, or AuthZ rejects the access token.
+ * - 403 Forbidden when `requireAdmin` is `true` and the user is not an admin.
+ *
+ * Any additional checks for user or service permissions must be done on the controller level from `req.auth`
+ * or `req.user`. When auth is disabled, the middleware does nothing.
+ */
+export const authMiddleware = ({
+	requireAdmin = false,
+	allowServices = false,
+}: { requireAdmin?: boolean; allowServices?: boolean } = {}) => {
 	const { enabled } = authConfig;
 	return async (req: PCGLRequestWithUser, _: Response, next: NextFunction) => {
 		try {
@@ -47,14 +95,51 @@ export const authMiddleware = ({ requireAdmin = false }: { requireAdmin?: boolea
 				return next();
 			}
 
+			// Presence of the Authorization header is checked directly, not through extractAccessTokenFromHeader,
+			// so that a non-Bearer Authorization value still counts as user credentials
+			const hasUserCredentials =
+				req.get('authorization') !== undefined || extractAccessTokenFromSession(req) !== undefined;
+			const isServiceRequest = hasServiceAuthHeaders(req);
+
+			if (isServiceRequest && hasUserCredentials) {
+				throw new lyricProvider.utils.errors.BadRequest(
+					'Requests must use either a user access token or service credentials, not both.',
+				);
+			}
+
+			if (isServiceRequest && !allowServices) {
+				throw new lyricProvider.utils.errors.BadRequest('Service credentials are not accepted on this endpoint.');
+			}
+
+			if (isServiceRequest) {
+				const serviceCredentials = extractServiceCredentialsFromHeader(req);
+				if (!serviceCredentials) {
+					// Unreachable while hasServiceAuthHeaders is true, but narrows the type for the code below
+					throw new lyricProvider.utils.errors.Unauthorized('No service credentials were provided.');
+				}
+
+				const { serviceId, serviceToken } = serviceCredentials;
+				const verified = await verifyServiceToken(serviceId, serviceToken);
+				req.auth = { service: { serviceId, verified } };
+
+				if (!verified) {
+					throw new lyricProvider.utils.errors.Unauthorized(
+						'The service token is not valid for the requesting service.',
+					);
+				}
+
+				return next();
+			}
+
 			// can use session tokens or authorization header bearer tokens
 			const token = extractAccessTokenFromSession(req) || extractAccessTokenFromHeader(req);
 			if (!token) {
-				throw new lyricProvider.utils.errors.Forbidden('Unauthorized: No access token provided');
+				throw new lyricProvider.utils.errors.Unauthorized('No access token provided');
 			}
 
 			const result = await fetchUserData(token);
 			req.user = result.user;
+			req.auth = { user: result.user };
 
 			if (requireAdmin && !result.user?.isAdmin) {
 				throw new lyricProvider.utils.errors.Forbidden('You must be an admin user to use this endpoint.');
@@ -62,7 +147,7 @@ export const authMiddleware = ({ requireAdmin = false }: { requireAdmin?: boolea
 
 			return next();
 		} catch (error) {
-			logger.error(error);
+			logAuthError(error);
 			next(error);
 			return;
 		}
@@ -90,11 +175,12 @@ export const sessionAuthMiddleware = ({ requireAdmin = false }: { requireAdmin?:
 			// only uses session tokens, not authorization header bearer tokens
 			const token = extractAccessTokenFromSession(req);
 			if (!token) {
-				throw new lyricProvider.utils.errors.Forbidden('Unauthorized: No access token provided');
+				throw new lyricProvider.utils.errors.Unauthorized('No access token provided');
 			}
 
 			const result = await fetchUserData(token);
 			req.user = result.user;
+			req.auth = { user: result.user };
 
 			if (requireAdmin && !result.user?.isAdmin) {
 				throw new lyricProvider.utils.errors.Forbidden('You must be an admin user to use this endpoint.');
@@ -102,7 +188,7 @@ export const sessionAuthMiddleware = ({ requireAdmin = false }: { requireAdmin?:
 
 			return next();
 		} catch (error) {
-			logger.error(error);
+			logAuthError(error);
 			next(error);
 			return;
 		}
@@ -116,7 +202,7 @@ export const sessionAuthMiddleware = ({ requireAdmin = false }: { requireAdmin?:
  * @param req request object
  * @returns
  */
-export const lyricAuthMiddleware = async (req: Request): Promise<PCGLUserSessionResult> => {
+export const lyricAuthMiddleware = async (req: Request): Promise<PCGLUserAuthorizationResult> => {
 	const { enabled } = authConfig;
 
 	try {
@@ -140,7 +226,14 @@ export const lyricAuthMiddleware = async (req: Request): Promise<PCGLUserSession
 
 		return result;
 	} catch (error) {
-		logger.error(error);
+		logAuthError(error);
+		// AuthZ rejecting the access token means the user is not authenticated
+		if (error instanceof lyricProvider.utils.errors.Unauthorized) {
+			return {
+				errorCode: 401,
+				errorMessage: error.message,
+			};
+		}
 		return {
 			errorCode: 403,
 			errorMessage: 'Forbidden: Invalid token',
